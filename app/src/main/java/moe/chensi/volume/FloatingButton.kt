@@ -17,7 +17,8 @@ internal class FloatingButton(
     private val context: Context,
     private val windowManager: WindowManager,
     private val onClick: () -> Unit,
-    sizeDp: Int
+    sizeDp: Int,
+    initialPosition: Pair<Int, Int>?
 ) {
     companion object {
         private const val MIN_ICON_SIZE_DP = 24
@@ -37,6 +38,8 @@ internal class FloatingButton(
     private var collapsed = false
     private var collapsedOnRight = true
     private var edge: Edge? = Edge.RIGHT
+    private var positionX: Int? = initialPosition?.first
+    private var positionY: Int? = initialPosition?.second
     private var sizeDp = sizeDp.coerceIn(
         MyApplication.MIN_FLOATING_BUTTON_SIZE_DP,
         MyApplication.MAX_FLOATING_BUTTON_SIZE_DP
@@ -66,8 +69,10 @@ internal class FloatingButton(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.LEFT
-            x = screenWidth - size
-            y = (screenHeight - size) / 2
+            x = positionX?.coerceIn(0, (screenWidth - size).coerceAtLeast(0))
+                ?: screenWidth - size
+            y = positionY?.coerceIn(0, (screenHeight - size).coerceAtLeast(0))
+                ?: (screenHeight - size) / 2
         }
 
         val image = ImageView(context).apply {
@@ -98,11 +103,17 @@ internal class FloatingButton(
         icon = image
         background = shape
         layoutParams = params
+        positionX = params.x
+        positionY = params.y
         applyCornerRadii()
     }
 
     fun hide() {
         val button = view ?: return
+        layoutParams?.let { params ->
+            positionX = params.x
+            positionY = params.y
+        }
         windowManager.removeView(button)
         view = null
         icon = null
@@ -112,6 +123,14 @@ internal class FloatingButton(
         collapsedOnRight = true
         edge = Edge.RIGHT
     }
+
+    fun getPosition(): Pair<Int, Int>? {
+        val x = positionX ?: return null
+        val y = positionY ?: return null
+        return x to y
+    }
+
+    fun isVisible(): Boolean = view != null
 
     fun setSize(sizeDp: Int) {
         val newSizeDp = sizeDp.coerceIn(
@@ -267,6 +286,8 @@ internal class FloatingButton(
     private fun updateLayout() {
         val button = view ?: return
         val params = layoutParams ?: return
+        positionX = params.x
+        positionY = params.y
         windowManager.updateViewLayout(button, params)
     }
 

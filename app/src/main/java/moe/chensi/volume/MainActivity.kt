@@ -166,6 +166,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val floatingButtonEnabled by application.floatingButtonEnabled.collectAsState()
             val floatingButtonSize by application.floatingButtonSize.collectAsState()
+            val onlyShowFloatingButtonOnVolumeChange by
+                application.onlyShowFloatingButtonOnVolumeChange.collectAsState()
             val systemVolumeButtonHooksEnabled by
                 application.systemVolumeButtonHooksEnabled.collectAsState()
             var showAll by remember { mutableStateOf(false) }
@@ -406,6 +408,36 @@ class MainActivity : ComponentActivity() {
                                                 steps = (MyApplication.MAX_FLOATING_BUTTON_SIZE_DP -
                                                     MyApplication.MIN_FLOATING_BUTTON_SIZE_DP) /
                                                     MyApplication.FLOATING_BUTTON_SIZE_STEP_DP - 1
+                                            )
+                                        }
+
+                                        val canOnlyShowOnVolumeChange =
+                                            floatingButtonEnabled && !systemVolumeButtonHooksEnabled
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .toggleable(
+                                                    value = onlyShowFloatingButtonOnVolumeChange,
+                                                    enabled = canOnlyShowOnVolumeChange,
+                                                    role = Role.Switch,
+                                                    onValueChange = { enabled ->
+                                                        application.setOnlyShowFloatingButtonOnVolumeChange(
+                                                            enabled
+                                                        )
+                                                    }
+                                                ),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                modifier = Modifier.weight(1f),
+                                                text = stringResource(
+                                                    R.string.only_show_when_volume_changed
+                                                )
+                                            )
+                                            Switch(
+                                                checked = onlyShowFloatingButtonOnVolumeChange,
+                                                enabled = canOnlyShowOnVolumeChange,
+                                                onCheckedChange = null
                                             )
                                         }
 

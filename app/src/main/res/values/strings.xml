@@ -6,7 +6,8 @@
     <string name="floating_button_size">Floating button size: %1$d dp</string>
     <string name="floating_button_expand">Expand volume manager button</string>
     <string name="floating_button_open">Open volume manager</string>
-    <string name="system_volume_button_hooks_toggle">Enable system-wide volume button hooks</string>
+    <string name="only_show_when_volume_changed">Only show when volume gets changed</string>
+    <string name="system_volume_button_hooks_toggle">Enable custom volume UI</string>
     <string name="foreground_notification_channel_name">Background service</string>
     <string name="foreground_notification_channel_description">Keeps AppVolMgr available while running in the background.</string>
     <string name="foreground_notification_title">AppVolMgr is running</string>
@@ -20,7 +21,8 @@
     <string name="close">Close</string>
     <string name="about">About</string>
     <string name="about_version">Version: %s</string>
-    <string name="about_author">Author: %s</string>
+    <string name="about_author">Fork Author: %s</string>
+    <string name="about_origin_author">Original author: %s</string>
     <string name="about_github">View on GitHub</string>
     <string name="jump_to_group">Jump to group</string>
     <string name="stream_media">Media</string>

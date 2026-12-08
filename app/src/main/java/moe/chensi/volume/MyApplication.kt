@@ -22,6 +22,10 @@ class MyApplication : Application() {
         private const val FLOATING_BUTTON_PREFERENCES = "floating_button"
         private const val KEY_FLOATING_BUTTON_ENABLED = "enabled"
         private const val KEY_FLOATING_BUTTON_SIZE_DP = "size_dp"
+        private const val KEY_FLOATING_BUTTON_X = "x"
+        private const val KEY_FLOATING_BUTTON_Y = "y"
+        private const val KEY_ONLY_SHOW_FLOATING_BUTTON_ON_VOLUME_CHANGE =
+            "only_show_on_volume_change"
         private const val SYSTEM_VOLUME_HOOKS_PREFERENCES = "system_volume_hooks"
         private const val KEY_SYSTEM_VOLUME_HOOKS_ENABLED = "enabled"
     }
@@ -39,6 +43,10 @@ class MyApplication : Application() {
 
     private val _floatingButtonSize = MutableStateFlow(DEFAULT_FLOATING_BUTTON_SIZE_DP)
     val floatingButtonSize = _floatingButtonSize.asStateFlow()
+
+    private val _onlyShowFloatingButtonOnVolumeChange = MutableStateFlow(false)
+    val onlyShowFloatingButtonOnVolumeChange =
+        _onlyShowFloatingButtonOnVolumeChange.asStateFlow()
 
     private val _systemVolumeButtonHooksEnabled = MutableStateFlow(true)
     val systemVolumeButtonHooksEnabled = _systemVolumeButtonHooksEnabled.asStateFlow()
@@ -58,6 +66,10 @@ class MyApplication : Application() {
         ).coerceIn(MIN_FLOATING_BUTTON_SIZE_DP, MAX_FLOATING_BUTTON_SIZE_DP)
         _systemVolumeButtonHooksEnabled.value =
             systemVolumeHooksPreferences.getBoolean(KEY_SYSTEM_VOLUME_HOOKS_ENABLED, true)
+        _onlyShowFloatingButtonOnVolumeChange.value = floatingButtonPreferences.getBoolean(
+            KEY_ONLY_SHOW_FLOATING_BUTTON_ON_VOLUME_CHANGE,
+            false
+        )
     }
 
     fun setFloatingButtonEnabled(enabled: Boolean) {
@@ -67,12 +79,42 @@ class MyApplication : Application() {
         _floatingButtonEnabled.value = enabled
     }
 
+    fun setOnlyShowFloatingButtonOnVolumeChange(enabled: Boolean) {
+        val onlyShowOnVolumeChange =
+            enabled && _floatingButtonEnabled.value && !_systemVolumeButtonHooksEnabled.value
+        floatingButtonPreferences.edit {
+            putBoolean(
+                KEY_ONLY_SHOW_FLOATING_BUTTON_ON_VOLUME_CHANGE,
+                onlyShowOnVolumeChange
+            )
+        }
+        _onlyShowFloatingButtonOnVolumeChange.value = onlyShowOnVolumeChange
+    }
+
     fun setFloatingButtonSize(sizeDp: Int) {
         val size = sizeDp.coerceIn(MIN_FLOATING_BUTTON_SIZE_DP, MAX_FLOATING_BUTTON_SIZE_DP)
         floatingButtonPreferences.edit {
             putInt(KEY_FLOATING_BUTTON_SIZE_DP, size)
         }
         _floatingButtonSize.value = size
+    }
+
+    fun getFloatingButtonPosition(): Pair<Int, Int>? {
+        if (!floatingButtonPreferences.contains(KEY_FLOATING_BUTTON_X) ||
+            !floatingButtonPreferences.contains(KEY_FLOATING_BUTTON_Y)
+        ) {
+            return null
+        }
+
+        return floatingButtonPreferences.getInt(KEY_FLOATING_BUTTON_X, 0) to
+            floatingButtonPreferences.getInt(KEY_FLOATING_BUTTON_Y, 0)
+    }
+
+    fun setFloatingButtonPosition(x: Int, y: Int) {
+        floatingButtonPreferences.edit {
+            putInt(KEY_FLOATING_BUTTON_X, x)
+            putInt(KEY_FLOATING_BUTTON_Y, y)
+        }
     }
 
     fun setSystemVolumeButtonHooksEnabled(enabled: Boolean) {

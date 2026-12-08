@@ -69,8 +69,11 @@ class Service : AccessibilityService() {
         private const val NOTIFICATION_ID = 1
 
         private const val ANIMATION_DURATION = 300L
+        private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
 
         private const val IDLE_TIMEOUT = 5000L
+        private const val FLOATING_BUTTON_SHOW_DELAY = 200L
+        private const val FLOATING_BUTTON_IDLE_TIMEOUT = 3000L
         private const val AUTO_REPEAT_DELAY = 100L
         private const val AUTO_REPEAT_INITIAL_DELAY = 500L
     }
@@ -89,6 +92,9 @@ class Service : AccessibilityService() {
     private val handler = object : Handler(Looper.getMainLooper()) {
         fun hideView() {
             if (viewVisible) {
+                floatingButton?.getPosition()?.let { (x, y) ->
+                    app.setFloatingButtonPosition(x, y)
+                }
                 Log.i(TAG, "animate out")
                 animateAlpha(layoutParams.alpha, 0f, ANIMATION_DURATION) {
                     if (!viewVisible) {
@@ -108,6 +114,30 @@ class Service : AccessibilityService() {
         fun startIdleTimer() {
             removeCallbacks(hideViewRunnable)
             postDelayed(hideViewRunnable, IDLE_TIMEOUT)
+        }
+
+        private val hideFloatingButtonRunnable = Runnable { floatingButton?.hide() }
+        private val showFloatingButtonRunnable = Runnable {
+            floatingButton?.show()
+            startFloatingButtonIdleTimer()
+        }
+
+        fun startFloatingButtonIdleTimer() {
+            removeCallbacks(hideFloatingButtonRunnable)
+            postDelayed(hideFloatingButtonRunnable, FLOATING_BUTTON_IDLE_TIMEOUT)
+        }
+
+        fun showFloatingButtonWithDelay() {
+            if (floatingButton?.isVisible() == true) {
+                startFloatingButtonIdleTimer()
+            } else if (!hasCallbacks(showFloatingButtonRunnable)) {
+                postDelayed(showFloatingButtonRunnable, FLOATING_BUTTON_SHOW_DELAY)
+            }
+        }
+
+        fun stopFloatingButtonIdleTimer() {
+            removeCallbacks(hideFloatingButtonRunnable)
+            removeCallbacks(showFloatingButtonRunnable)
         }
 
         private var repeatAdjustVolumeDirection = 0
@@ -264,20 +294,44 @@ class Service : AccessibilityService() {
         handler.startIdleTimer()
     }
 
-    private fun setFloatingButtonPreferences(enabled: Boolean, sizeDp: Int) {
+    private fun setFloatingButtonPreferences(
+        enabled: Boolean,
+        sizeDp: Int,
+        onlyShowOnVolumeChange: Boolean,
+        customVolumeUiEnabled: Boolean
+    ) {
         if (enabled) {
             val button = floatingButton ?: FloatingButton(
                 this,
                 windowManager,
                 ::showView,
-                sizeDp
+                sizeDp,
+                app.getFloatingButtonPosition()
             ).also { floatingButton = it }
             button.setSize(sizeDp)
-            button.show()
+            if (onlyShowOnVolumeChange && !customVolumeUiEnabled) {
+                handler.stopFloatingButtonIdleTimer()
+                button.hide()
+            } else {
+                handler.stopFloatingButtonIdleTimer()
+                button.show()
+            }
         } else {
+            handler.stopFloatingButtonIdleTimer()
             floatingButton?.setSize(sizeDp)
             floatingButton?.hide()
         }
+    }
+
+    private fun showFloatingButtonOnVolumeChange() {
+        if (!app.floatingButtonEnabled.value ||
+            !app.onlyShowFloatingButtonOnVolumeChange.value ||
+            app.systemVolumeButtonHooksEnabled.value
+        ) {
+            return
+        }
+
+        handler.showFloatingButtonWithDelay()
     }
 
     private var currentAnimator: ValueAnimator? = null
@@ -332,6 +386,14 @@ class Service : AccessibilityService() {
         }
     }
 
+    private val volumeChangedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == VOLUME_CHANGED_ACTION) {
+                showFloatingButtonOnVolumeChange()
+            }
+        }
+    }
+
     override fun onServiceConnected() {
         Log.i(TAG, "onServiceConnected")
 
@@ -341,15 +403,30 @@ class Service : AccessibilityService() {
         manager = app.manager
 
         registerReceiver(broadcastReceiver, IntentFilter(ACTION_SHOW_VIEW), RECEIVER_NOT_EXPORTED)
+        registerReceiver(
+            volumeChangedReceiver,
+            IntentFilter(VOLUME_CHANGED_ACTION),
+            RECEIVER_NOT_EXPORTED
+        )
 
         preferenceScope?.cancel()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         preferenceScope = scope
         scope.launch {
-            combine(app.floatingButtonEnabled, app.floatingButtonSize) { enabled, sizeDp ->
-                enabled to sizeDp
-            }.collect { (enabled, sizeDp) ->
-                setFloatingButtonPreferences(enabled, sizeDp)
+            combine(
+                app.floatingButtonEnabled,
+                app.floatingButtonSize,
+                app.onlyShowFloatingButtonOnVolumeChange,
+                app.systemVolumeButtonHooksEnabled
+            ) { enabled, sizeDp, onlyShowOnVolumeChange, customVolumeUiEnabled ->
+                Triple(enabled, sizeDp, onlyShowOnVolumeChange) to customVolumeUiEnabled
+            }.collect { (buttonSettings, customVolumeUiEnabled) ->
+                setFloatingButtonPreferences(
+                    buttonSettings.first,
+                    buttonSettings.second,
+                    buttonSettings.third,
+                    customVolumeUiEnabled
+                )
             }
         }
         scope.launch {
@@ -415,11 +492,13 @@ class Service : AccessibilityService() {
         Log.i(TAG, "onDestroy")
 
         preferenceScope?.cancel()
+        handler.stopFloatingButtonIdleTimer()
         floatingButton?.hide()
         stopForeground(STOP_FOREGROUND_REMOVE)
         Toast.makeText(this, R.string.accessibility_service_died, Toast.LENGTH_SHORT).show()
 
         unregisterReceiver(broadcastReceiver)
+        unregisterReceiver(volumeChangedReceiver)
         super.onDestroy()
     }
 
@@ -437,6 +516,9 @@ class Service : AccessibilityService() {
         }
 
         if (!app.systemVolumeButtonHooksEnabled.value) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                showFloatingButtonOnVolumeChange()
+            }
             if (event.action == KeyEvent.ACTION_UP) {
                 handler.stopRepeatAdjustVolume()
             }

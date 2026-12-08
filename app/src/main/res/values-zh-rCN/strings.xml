@@ -7,7 +7,8 @@
     <string name="floating_button_size">悬浮按钮大小：%1$d dp</string>
     <string name="floating_button_expand">展开音量管理悬浮按钮</string>
     <string name="floating_button_open">打开音量管理器</string>
-    <string name="system_volume_button_hooks_toggle">启用全局音量按键钩子</string>
+    <string name="only_show_when_volume_changed">仅在音量发生变化时显示</string>
+    <string name="system_volume_button_hooks_toggle">启用自定义音量界面</string>
     <string name="foreground_notification_channel_name">后台服务</string>
     <string name="foreground_notification_channel_description">在后台运行时保持 AppVolMgr 可用。</string>
     <string name="foreground_notification_title">AppVolMgr 正在运行</string>
@@ -21,7 +22,8 @@
     <string name="close">关闭</string>
     <string name="about">关于</string>
     <string name="about_version">版本：%s</string>
-    <string name="about_author">作者：%s</string>
+    <string name="about_author">派生作者：%s</string>
+    <string name="about_origin_author">原作者：%s</string>
     <string name="about_github">在 GitHub 上查看</string>
     <string name="jump_to_group">跳转到分组</string>
     <string name="stream_media">媒体</string>

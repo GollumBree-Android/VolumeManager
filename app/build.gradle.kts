@@ -42,7 +42,7 @@ android {
     ndkVersion = "29.0.14033849"
 
     defaultConfig {
-        applicationId = "moe.chensi.volume"
+        applicationId = "de.gollumbree.volume"
         minSdk = 33
         targetSdk = 35
         versionCode = 24

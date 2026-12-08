@@ -70,7 +70,12 @@ fun AboutDialog(
                         }
                     }
                     Text(
-                        text = stringResource(R.string.about_author, "yume-chan"),
+                        text = stringResource(R.string.about_author, "GollumBree"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.about_origin_author, "yume-chan"),
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
@@ -82,7 +87,7 @@ fun AboutDialog(
                         onClick = {
                             val intent = Intent(
                                 Intent.ACTION_VIEW,
-                                "https://github.com/yume-chan/VolumeManager".toUri()
+                                "https://github.com/gollumbree/VolumeManager".toUri()
                             )
                             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             context.startActivity(intent)
