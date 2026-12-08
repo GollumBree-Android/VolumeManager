@@ -36,8 +36,8 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: ''
-          cmdline-tools-version: 16.0
+          cmdline-tools-version: 14742923
+          packages: 'platform-tools'
 
       - name: Install Android SDK components
         run: |
