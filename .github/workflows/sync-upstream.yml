@@ -1,0 +1,162 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Check GitHub token permissions
+        run: |
+          echo "Repository: $GITHUB_REPOSITORY"
+          echo "Event: $GITHUB_EVENT_NAME"
+          echo "Actor: $GITHUB_ACTOR"
+      
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/yume-chan/VolumeManager.git
+          git fetch upstream main
+
+      - name: Merge upstream
+        id: merge
+        shell: bash
+        run: |
+          set -e
+
+          BASE=$(git rev-parse HEAD)
+          UPSTREAM=$(git rev-parse upstream/main)
+
+          # Skip if there are no new upstream commits.
+          if git merge-base --is-ancestor "$UPSTREAM" "$BASE"; then
+            echo "No upstream changes."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Attempt the merge.
+          set +e
+          git merge --no-ff --no-commit upstream/main
+          MERGE_STATUS=$?
+          set -e
+
+          # Remember files with conflicts.
+          CONFLICTS=$(git diff --name-only --diff-filter=U)
+
+          if [ -n "$CONFLICTS" ]; then
+            echo "Merge conflicts detected:"
+            echo "$CONFLICTS"
+
+            # Keep the fork's version of conflicting files.
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+              git checkout --ours -- "$file"
+              git add -- "$file"
+            done <<< "$CONFLICTS"
+
+            echo "conflicts<<EOF" >> "$GITHUB_OUTPUT"
+            echo "$CONFLICTS" >> "$GITHUB_OUTPUT"
+            echo "EOF" >> "$GITHUB_OUTPUT"
+
+            echo "has_conflicts=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_conflicts=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # Always preserve the fork's GitHub Actions workflows.
+          git restore --source="$BASE" --staged --worktree -- .github/workflows/
+
+          # Preserve the fork's application ID.
+          sed -i -E \
+            's/^([[:space:]]*)applicationId[[:space:]]*=.*/\1applicationId = "de.gollumbree.volume"/' \
+            app/build.gradle.kts
+
+          git add -A
+
+          # Nothing to commit means there are no relevant changes.
+          if git diff --cached --quiet; then
+            echo "No relevant upstream changes."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            git merge --abort 2>/dev/null || true
+            exit 0
+          fi
+
+          # Create a merge commit, retaining upstream history.
+          git commit -m "Merge upstream/main into main"
+
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Push directly to main
+        if: steps.merge.outputs.changed == 'true' && steps.merge.outputs.has_conflicts == 'false'
+        run: |
+          git push origin HEAD:main
+
+      - name: Push synchronization branch
+        if: steps.merge.outputs.changed == 'true' && steps.merge.outputs.has_conflicts == 'true'
+        run: |
+          git push --force origin HEAD:refs/heads/upstream-sync
+
+      - name: Create or update pull request
+        if: steps.merge.outputs.changed == 'true' && steps.merge.outputs.has_conflicts == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONFLICTS: ${{ steps.merge.outputs.conflicts }}
+        run: |
+          BODY=$(cat <<EOF
+          Upstream changes could not be merged automatically.
+
+          The following files had conflicts. Their fork versions were retained:
+
+          \`\`\`
+          $CONFLICTS
+          \`\`\`
+
+          Please review these files and manually incorporate relevant upstream changes.
+
+          The fork's GitHub Actions workflows were preserved.
+          The application ID was preserved as de.gollumbree.volume.
+          EOF
+          )
+
+          PR=$(gh api \
+            repos/GollumBree-Android/VolumeManager/pulls \
+            --jq '.[] | select(.head.ref == "upstream-sync" and .base.ref == "main") | .number' \
+            | head -n 1)
+
+          if [ -n "$PR" ]; then
+            gh api \
+              repos/GollumBree-Android/VolumeManager/pulls/"$PR" \
+              --method PATCH \
+              -f title="Sync upstream changes" \
+              -f body="$BODY"
+          else
+            gh api \
+              repos/GollumBree-Android/VolumeManager/pulls \
+              --method POST \
+              -f title="Sync upstream changes" \
+              -f head="upstream-sync" \
+              -f base="main" \
+              -f body="$BODY"
+          fi
