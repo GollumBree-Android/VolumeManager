@@ -1,0 +1,281 @@
+name: Publish to F-Droid
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fdroid-publishing
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout VolumeManager
+        uses: actions/checkout@v6
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;29.0.14033849"
+
+      - name: Build release
+        run: ./gradlew assembleRelease
+
+      - name: Sign APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
+
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" \
+            | base64 --decode > "$RUNNER_TEMP/volume-manager.jks"
+
+          "$BUILD_TOOLS/zipalign" -p -f 4 \
+            "$UNSIGNED" \
+            "$RUNNER_TEMP/aligned.apk"
+
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$RUNNER_TEMP/volume-manager.jks" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$GITHUB_WORKSPACE/volume-manager.apk" \
+            "$RUNNER_TEMP/aligned.apk"
+
+          "$BUILD_TOOLS/apksigner" verify --verbose \
+            "$GITHUB_WORKSPACE/volume-manager.apk"
+
+          rm -f "$RUNNER_TEMP/volume-manager.jks"
+
+      - name: Checkout F-Droid repository
+        uses: actions/checkout@v6
+        with:
+          repository: GollumBree/F-Droid
+          ref: main
+          token: ${{ secrets.FDROID_DEPLOY_TOKEN }}
+          path: fdroid-repo
+
+      - name: Check published version
+        id: version
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          apk = Path("volume-manager.apk")
+          state_file = Path("fdroid-repo/.published-versions.json")
+
+          aapt = (
+              Path(os.environ["ANDROID_HOME"])
+              / "build-tools/36.0.0/aapt"
+          )
+
+          output = subprocess.check_output(
+              [str(aapt), "dump", "badging", str(apk)],
+              text=True
+          )
+
+          match = re.search(
+              r"^package: name='([^']+)' "
+              r"versionCode='(\d+)' "
+              r"versionName='([^']+)'",
+              output,
+              re.MULTILINE
+          )
+
+          if not match:
+              raise SystemExit("Could not read APK version information")
+
+          app_id, code, name = match.groups()
+          code = int(code)
+
+          expected_id = "de.gollumbree.volume"
+
+          if app_id != expected_id:
+              raise SystemExit(
+                  f"Unexpected application ID: {app_id}"
+              )
+
+          state = (
+              json.loads(state_file.read_text())
+              if state_file.exists()
+              else {}
+          )
+
+          previous = state.get(app_id)
+
+          print(f"Application: {app_id}")
+          print(f"Version name: {name}")
+          print(f"Version code: {code}")
+
+          if previous:
+              print(
+                  f"Previously published: "
+                  f"{previous['versionName']} "
+                  f"({previous['versionCode']})"
+              )
+
+              if name == previous["versionName"]:
+                  print("Version unchanged. Skipping publication.")
+                  publish = False
+
+              elif code <= previous["versionCode"]:
+                  raise SystemExit(
+                      "New version name but versionCode is not "
+                      "greater than the previously published version."
+                  )
+              else:
+                  publish = True
+          else:
+              print("No previously published version.")
+              publish = True
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"publish={'true' if publish else 'false'}\n")
+              f.write(f"app_id={app_id}\n")
+              f.write(f"version_name={name}\n")
+              f.write(f"version_code={code}\n")
+          PY
+
+      - name: Setup Python
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install fdroidserver
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          python -m venv "$RUNNER_TEMP/fdroid-venv"
+          "$RUNNER_TEMP/fdroid-venv/bin/pip" install fdroidserver
+          echo "$RUNNER_TEMP/fdroid-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare F-Droid repository
+        if: steps.version.outputs.publish == 'true'
+        env:
+          FDROID_KEYSTORE_BASE64: ${{ secrets.FDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+
+          cd fdroid-repo
+
+          printf '%s' "$FDROID_KEYSTORE_BASE64" \
+            | base64 --decode > fdroid-signing.jks
+
+          chmod 600 fdroid-signing.jks
+
+          touch .gitignore
+
+          grep -qxF '/config.yml' .gitignore \
+            || echo '/config.yml' >> .gitignore
+
+          grep -qxF '/*.jks' .gitignore \
+            || echo '/*.jks' >> .gitignore
+
+          cat > config.yml <<'EOF'
+          repo_url: https://gollumbree.github.io/F-Droid/repo
+          repo_name: GollumBree F-Droid Repository
+          repo_description: F-Droid repository for applications by GollumBree.
+          keystore: fdroid-signing.jks
+          repo_keyalias: gollumbree-fdroid
+          keystorepass: {env: keystorepass}
+          keypass: {env: keypass}
+          EOF
+
+      - name: Add APK and generate repository index
+        if: steps.version.outputs.publish == 'true'
+        env:
+          FDROID_KEYSTORE_PASSWORD: ${{ secrets.FDROID_KEYSTORE_PASSWORD }}
+          FDROID_KEY_PASSWORD: ${{ secrets.FDROID_KEY_PASSWORD }}
+          APP_ID: ${{ steps.version.outputs.app_id }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          set -euo pipefail
+
+          cd fdroid-repo
+
+          export keystorepass="$FDROID_KEYSTORE_PASSWORD"
+          export keypass="$FDROID_KEY_PASSWORD"
+
+          mkdir -p repo
+
+          cp "$GITHUB_WORKSPACE/volume-manager.apk" \
+            "repo/${APP_ID}_${VERSION_CODE}.apk"
+
+          fdroid update --create-metadata
+
+      - name: Update published version state
+        if: steps.version.outputs.publish == 'true'
+        env:
+          APP_ID: ${{ steps.version.outputs.app_id }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          cd fdroid-repo
+
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          path = Path(".published-versions.json")
+
+          state = json.loads(path.read_text()) if path.exists() else {}
+
+          state[os.environ["APP_ID"]] = {
+              "versionName": os.environ["VERSION_NAME"],
+              "versionCode": int(os.environ["VERSION_CODE"])
+          }
+
+          path.write_text(
+              json.dumps(state, indent=2) + "\n"
+          )
+          PY
+
+      - name: Publish repository
+        if: steps.version.outputs.publish == 'true'
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+
+          cd fdroid-repo
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add repo metadata .published-versions.json .gitignore
+
+          git commit -m "Publish VolumeManager ${VERSION_NAME}"
+
+          git push origin HEAD:main
+
+      - name: Skip unchanged version
+        if: steps.version.outputs.publish == 'false'
+        run: echo "Nothing to publish."

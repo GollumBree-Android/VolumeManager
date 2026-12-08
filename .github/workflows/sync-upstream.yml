@@ -4,10 +4,14 @@ on:
   schedule:
     - cron: "23 4 * * *"
   workflow_dispatch:
+  pull_request:
+    types:
+      - closed
 
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 concurrency:
   group: upstream-sync
@@ -15,6 +19,7 @@ concurrency:
 
 jobs:
   sync:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
 
     steps:
@@ -46,13 +51,19 @@ jobs:
           # Attempt automatic merge
           if git merge --no-edit --no-ff upstream/main; then
 
-            # Never allow the upstream application ID to replace ours
+            # Verify that our application ID is preserved
             if ! grep -Fq 'applicationId = "de.gollumbree.volume"' app/build.gradle.kts; then
               echo "Application ID changed. Manual review required."
               git merge --abort
             else
               echo "Merge successful."
               git push origin HEAD:main
+
+              # Trigger publishing workflow
+              gh workflow run publish.yml \
+                --repo "$GITHUB_REPOSITORY" \
+                --ref main
+
               exit 0
             fi
           else
@@ -60,10 +71,10 @@ jobs:
             git merge --abort || true
           fi
 
-          # Publish upstream branch for manual resolution
+          # Push upstream branch for manual resolution
           git push --force origin upstream/main:refs/heads/upstream-sync
 
-          # Check for an existing synchronization PR
+          # Find an existing synchronization PR
           PR_NUMBER=$(gh pr list \
             --repo "$GITHUB_REPOSITORY" \
             --head "${GITHUB_REPOSITORY_OWNER}:upstream-sync" \
@@ -80,10 +91,27 @@ jobs:
               --title "Merge upstream updates" \
               --body "Automatic synchronization with yume-chan/VolumeManager.
 
-              The changes could not be merged automatically or require manual review.
+          The changes could not be merged automatically or require manual review.
 
-              Please resolve conflicts while preserving the application ID:
-              de.gollumbree.volume"
+          Please resolve conflicts while preserving the application ID:
+          de.gollumbree.volume"
           else
             echo "Updated existing PR #$PR_NUMBER"
           fi
+
+  publish-after-merge:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.ref == 'upstream-sync'
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Trigger publishing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run publish.yml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref main
