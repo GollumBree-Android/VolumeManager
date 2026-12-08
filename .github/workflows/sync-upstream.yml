@@ -1,0 +1,89 @@
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Synchronize upstream
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/yume-chan/VolumeManager.git
+          git fetch upstream main
+
+          git checkout main
+
+          # Check whether upstream contains new commits
+          if [ "$(git rev-list --count HEAD..upstream/main)" -eq 0 ]; then
+            echo "Already up to date."
+            exit 0
+          fi
+
+          # Attempt automatic merge
+          if git merge --no-edit --no-ff upstream/main; then
+
+            # Never allow the upstream application ID to replace ours
+            if ! grep -Fq 'applicationId = "de.gollumbree.volume"' app/build.gradle.kts; then
+              echo "Application ID changed. Manual review required."
+              git merge --abort
+            else
+              echo "Merge successful."
+              git push origin HEAD:main
+              exit 0
+            fi
+          else
+            echo "Merge conflict detected."
+            git merge --abort || true
+          fi
+
+          # Publish upstream branch for manual resolution
+          git push --force origin upstream/main:refs/heads/upstream-sync
+
+          # Check for an existing synchronization PR
+          PR_NUMBER=$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --head "${GITHUB_REPOSITORY_OWNER}:upstream-sync" \
+            --base main \
+            --state open \
+            --json number \
+            --jq '.[0].number // empty')
+
+          if [ -z "$PR_NUMBER" ]; then
+            gh pr create \
+              --repo "$GITHUB_REPOSITORY" \
+              --head "${GITHUB_REPOSITORY_OWNER}:upstream-sync" \
+              --base main \
+              --title "Merge upstream updates" \
+              --body "Automatic synchronization with yume-chan/VolumeManager.
+
+              The changes could not be merged automatically or require manual review.
+
+              Please resolve conflicts while preserving the application ID:
+              de.gollumbree.volume"
+          else
+            echo "Updated existing PR #$PR_NUMBER"
+          fi
