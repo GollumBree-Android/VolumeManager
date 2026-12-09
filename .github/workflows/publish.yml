@@ -76,7 +76,7 @@ jobs:
       - name: Checkout F-Droid repository
         uses: actions/checkout@v6
         with:
-          repository: GollumBree/F-Droid
+          repository: GollumBree-Android/F-Droid
           ref: main
           token: ${{ secrets.FDROID_DEPLOY_TOKEN }}
           path: fdroid-repo
@@ -202,7 +202,7 @@ jobs:
             || echo '/*.jks' >> .gitignore
 
           cat > config.yml <<'EOF'
-          repo_url: https://gollumbree.github.io/F-Droid/repo
+          repo_url: https://gollumbree-android.github.io/F-Droid/repo
           repo_name: GollumBree F-Droid Repository
           repo_description: F-Droid repository for applications by GollumBree.
           keystore: fdroid-signing.jks
