@@ -49,7 +49,7 @@ jobs:
           BASE=$(git rev-parse HEAD)
           UPSTREAM=$(git rev-parse upstream/main)
 
-          # Skip if there are no new upstream commits.
+          # Skip if upstream has no new commits.
           if git merge-base --is-ancestor "$UPSTREAM" "$BASE"; then
             echo "No upstream changes."
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -62,31 +62,39 @@ jobs:
           MERGE_STATUS=$?
           set -e
 
-          # Remember files with conflicts.
-          CONFLICTS=$(git diff --name-only --diff-filter=U)
-
-          if [ -n "$CONFLICTS" ]; then
-            echo "Merge conflicts detected:"
-            echo "$CONFLICTS"
-
-            # Keep the fork's version of conflicting files.
-            while IFS= read -r file; do
-              [ -z "$file" ] && continue
-              git checkout --ours -- "$file"
-              git add -- "$file"
-            done <<< "$CONFLICTS"
-
-            echo "conflicts<<EOF" >> "$GITHUB_OUTPUT"
-            echo "$CONFLICTS" >> "$GITHUB_OUTPUT"
-            echo "EOF" >> "$GITHUB_OUTPUT"
-
-            echo "has_conflicts=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_conflicts=false" >> "$GITHUB_OUTPUT"
+          # Make sure a merge actually started.
+          if ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+            echo "Merge failed for a reason other than conflicts."
+            exit 1
           fi
 
-          # Always preserve the fork's GitHub Actions workflows.
-          git restore --source="$BASE" --staged --worktree -- .github/workflows/
+          # Find all conflicting files.
+          CONFLICTS=$(git diff --name-only --diff-filter=U)
+
+          MEANINGFUL_CONFLICTS=""
+
+          if [ -n "$CONFLICTS" ]; then
+            echo "Resolving conflicts..."
+
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+
+              # Keep the upstream's version of conflicting files.
+              git checkout --theirs -- "$file"
+              git add -- "$file"
+
+              # Only report conflicts outside ignored paths.
+              if [[ "$file" != "README.md" && "$file" != .github/workflows/* ]]; then
+                MEANINGFUL_CONFLICTS+="$file"$'\n'
+              fi
+            done <<< "$CONFLICTS"
+          fi
+
+          # Always preserve the fork's README and workflows,
+          # including when upstream changes them without conflicts.
+          git restore --source="$BASE" --staged --worktree -- \
+            README.md \
+            .github/workflows/
 
           # Preserve the fork's application ID.
           sed -i -E \
@@ -95,18 +103,23 @@ jobs:
 
           git add -A
 
-          # Nothing to commit means there are no relevant changes.
-          if git diff --cached --quiet; then
-            echo "No relevant upstream changes."
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            git merge --abort 2>/dev/null || true
-            exit 0
-          fi
-
-          # Create a merge commit, retaining upstream history.
-          git commit -m "Merge upstream/main into main"
+          # Record the upstream merge even if all changes were ignored.
+          git commit --allow-empty -m "Merge upstream/main into main"
 
           echo "changed=true" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$MEANINGFUL_CONFLICTS" ]; then
+            echo "Meaningful conflicts detected:"
+            echo "$MEANINGFUL_CONFLICTS"
+
+            echo "has_conflicts=true" >> "$GITHUB_OUTPUT"
+            echo "conflicts<<EOF" >> "$GITHUB_OUTPUT"
+            printf '%s' "$MEANINGFUL_CONFLICTS" >> "$GITHUB_OUTPUT"
+            echo "EOF" >> "$GITHUB_OUTPUT"
+          else
+            echo "No meaningful conflicts. Merge can be automatic."
+            echo "has_conflicts=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Push directly to main
         if: steps.merge.outputs.changed == 'true' && steps.merge.outputs.has_conflicts == 'false'
