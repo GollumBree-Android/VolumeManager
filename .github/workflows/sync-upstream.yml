@@ -29,6 +29,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
 
       - name: Configure Git
         run: |
@@ -121,7 +122,7 @@ jobs:
       - name: Create or update pull request
         if: steps.merge.outputs.changed == 'true' && steps.merge.outputs.has_conflicts == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
           CONFLICTS: ${{ steps.merge.outputs.conflicts }}
         run: |
           BODY=$(cat <<EOF
