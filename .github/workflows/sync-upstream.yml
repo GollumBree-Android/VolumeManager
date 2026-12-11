@@ -128,45 +128,36 @@ jobs:
           BODY=$(cat <<EOF
           Upstream changes could not be merged automatically.
 
-          The following files had conflicts. Their fork versions were retained in this synchronization branch:
+          The following files had conflicts. Their fork versions were retained:
 
           \`\`\`
           $CONFLICTS
           \`\`\`
 
-          Please review these files and manually incorporate any relevant upstream changes.
+          Please review these files and manually incorporate relevant upstream changes.
 
-          **The fork's GitHub Actions workflows were preserved.**
-          **The application ID was preserved as \`de.gollumbree.volume\`.**
+          The fork's GitHub Actions workflows were preserved.
+          The application ID was preserved as de.gollumbree.volume.
           EOF
           )
 
-          echo "Authenticated as:"
-          gh api user --jq '.login'
-
-          echo "Repository permissions:"
-          gh api repos/GollumBree-Android/VolumeManager \
-            --jq '.permissions'
-
-          echo "Pull request API:"
-          gh api repos/GollumBree-Android/VolumeManager/pulls \
-            --method GET \
-            --jq 'length'
-
-          PR=$(gh pr list \
-            --head upstream-sync \
-            --base main \
-            --json number \
-            --jq '.[0].number')
+          PR=$(gh api \
+            repos/GollumBree-Android/VolumeManager/pulls \
+            --jq '.[] | select(.head.ref == "upstream-sync" and .base.ref == "main") | .number' \
+            | head -n 1)
 
           if [ -n "$PR" ]; then
-            gh pr edit "$PR" \
-              --title "Sync upstream changes" \
-              --body "$BODY"
+            gh api \
+              repos/GollumBree-Android/VolumeManager/pulls/"$PR" \
+              --method PATCH \
+              -f title="Sync upstream changes" \
+              -f body="$BODY"
           else
-            gh pr create \
-              --head upstream-sync \
-              --base main \
-              --title "Sync upstream changes" \
-              --body "$BODY"
+            gh api \
+              repos/GollumBree-Android/VolumeManager/pulls \
+              --method POST \
+              -f title="Sync upstream changes" \
+              -f head="upstream-sync" \
+              -f base="main" \
+              -f body="$BODY"
           fi
