@@ -1,17 +1,13 @@
-name: Sync upstream
+name: Sync Upstream
 
 on:
   schedule:
-    - cron: "23 4 * * *"
+    - cron: "0 6 * * *"
   workflow_dispatch:
-  pull_request:
-    types:
-      - closed
 
 permissions:
   contents: write
   pull-requests: write
-  actions: write
 
 concurrency:
   group: upstream-sync
@@ -19,99 +15,139 @@ concurrency:
 
 jobs:
   sync:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout fork
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
 
-      - name: Synchronize upstream
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Configure Git
         run: |
-          set -euo pipefail
-
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+      - name: Fetch upstream
+        run: |
           git remote add upstream https://github.com/yume-chan/VolumeManager.git
           git fetch upstream main
 
-          git checkout main
+      - name: Merge upstream
+        id: merge
+        shell: bash
+        run: |
+          set -e
 
-          # Check whether upstream contains new commits
-          if [ "$(git rev-list --count HEAD..upstream/main)" -eq 0 ]; then
-            echo "Already up to date."
+          BASE=$(git rev-parse HEAD)
+          UPSTREAM=$(git rev-parse upstream/main)
+
+          # Skip if there are no new upstream commits.
+          if git merge-base --is-ancestor "$UPSTREAM" "$BASE"; then
+            echo "No upstream changes."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          # Attempt automatic merge
-          if git merge --no-edit --no-ff upstream/main; then
+          # Attempt the merge.
+          set +e
+          git merge --no-ff --no-commit upstream/main
+          MERGE_STATUS=$?
+          set -e
 
-            # Verify that our application ID is preserved
-            if ! grep -Fq 'applicationId = "de.gollumbree.volume"' app/build.gradle.kts; then
-              echo "Application ID changed. Manual review required."
-              git merge --abort
-            else
-              echo "Merge successful."
-              git push origin HEAD:main
+          # Remember files with conflicts.
+          CONFLICTS=$(git diff --name-only --diff-filter=U)
 
-              # Trigger publishing workflow
-              gh workflow run publish.yml \
-                --repo "$GITHUB_REPOSITORY" \
-                --ref main
+          if [ -n "$CONFLICTS" ]; then
+            echo "Merge conflicts detected:"
+            echo "$CONFLICTS"
 
-              exit 0
-            fi
+            # Keep the fork's version of conflicting files.
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+              git checkout --ours -- "$file"
+              git add -- "$file"
+            done <<< "$CONFLICTS"
+
+            echo "conflicts<<EOF" >> "$GITHUB_OUTPUT"
+            echo "$CONFLICTS" >> "$GITHUB_OUTPUT"
+            echo "EOF" >> "$GITHUB_OUTPUT"
+
+            echo "has_conflicts=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Merge conflict detected."
-            git merge --abort || true
+            echo "has_conflicts=false" >> "$GITHUB_OUTPUT"
           fi
 
-          # Push upstream branch for manual resolution
-          git push --force origin upstream/main:refs/heads/upstream-sync
+          # Always preserve the fork's GitHub Actions workflows.
+          git restore --source="$BASE" --staged --worktree -- .github/workflows/
 
-          # Find an existing synchronization PR
-          PR_NUMBER=$(gh pr list \
-            --repo "$GITHUB_REPOSITORY" \
-            --head "${GITHUB_REPOSITORY_OWNER}:upstream-sync" \
-            --base main \
-            --state open \
-            --json number \
-            --jq '.[0].number // empty')
+          # Preserve the fork's application ID.
+          sed -i -E \
+            's/^([[:space:]]*)applicationId[[:space:]]*=.*/\1applicationId = "de.gollumbree.volume"/' \
+            app/build.gradle.kts
 
-          if [ -z "$PR_NUMBER" ]; then
-            gh pr create \
-              --repo "$GITHUB_REPOSITORY" \
-              --head "${GITHUB_REPOSITORY_OWNER}:upstream-sync" \
-              --base main \
-              --title "Merge upstream updates" \
-              --body "Automatic synchronization with yume-chan/VolumeManager.
+          git add -A
 
-          The changes could not be merged automatically or require manual review.
-
-          Please resolve conflicts while preserving the application ID:
-          de.gollumbree.volume"
-          else
-            echo "Updated existing PR #$PR_NUMBER"
+          # Nothing to commit means there are no relevant changes.
+          if git diff --cached --quiet; then
+            echo "No relevant upstream changes."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            git merge --abort 2>/dev/null || true
+            exit 0
           fi
 
-  publish-after-merge:
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.head.ref == 'upstream-sync'
+          # Create a merge commit, retaining upstream history.
+          git commit -m "Merge upstream/main into main"
 
-    runs-on: ubuntu-latest
+          echo "changed=true" >> "$GITHUB_OUTPUT"
 
-    steps:
-      - name: Trigger publishing
+      - name: Push directly to main
+        if: steps.merge.outputs.changed == 'true' && steps.merge.outputs.has_conflicts == 'false'
+        run: |
+          git push origin HEAD:main
+
+      - name: Push synchronization branch
+        if: steps.merge.outputs.changed == 'true' && steps.merge.outputs.has_conflicts == 'true'
+        run: |
+          git push --force origin HEAD:refs/heads/upstream-sync
+
+      - name: Create or update pull request
+        if: steps.merge.outputs.changed == 'true' && steps.merge.outputs.has_conflicts == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONFLICTS: ${{ steps.merge.outputs.conflicts }}
         run: |
-          gh workflow run publish.yml \
-            --repo "$GITHUB_REPOSITORY" \
-            --ref main
+          BODY=$(cat <<EOF
+          Upstream changes could not be merged automatically.
+
+          The following files had conflicts. Their fork versions were retained in this synchronization branch:
+
+          \`\`\`
+          $CONFLICTS
+          \`\`\`
+
+          Please review these files and manually incorporate any relevant upstream changes.
+
+          **The fork's GitHub Actions workflows were preserved.**
+          **The application ID was preserved as \`de.gollumbree.volume\`.**
+          EOF
+          )
+
+          PR=$(gh pr list \
+            --head upstream-sync \
+            --base main \
+            --json number \
+            --jq '.[0].number')
+
+          if [ -n "$PR" ]; then
+            gh pr edit "$PR" \
+              --title "Sync upstream changes" \
+              --body "$BODY"
+          else
+            gh pr create \
+              --head upstream-sync \
+              --base main \
+              --title "Sync upstream changes" \
+              --body "$BODY"
+          fi
