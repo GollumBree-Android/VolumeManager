@@ -141,6 +141,18 @@ jobs:
           EOF
           )
 
+          echo "Authenticated as:"
+          gh api user --jq '.login'
+
+          echo "Repository permissions:"
+          gh api repos/GollumBree-Android/VolumeManager \
+            --jq '.permissions'
+
+          echo "Pull request API:"
+          gh api repos/GollumBree-Android/VolumeManager/pulls \
+            --method GET \
+            --jq 'length'
+
           PR=$(gh pr list \
             --head upstream-sync \
             --base main \
